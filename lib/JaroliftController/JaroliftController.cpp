@@ -7,7 +7,7 @@ JaroliftController *JaroliftController::instance_ = nullptr;
 
 JaroliftController::JaroliftController()
     : devCount_(0), deviceKeyMSB_(0), deviceKeyLSB_(0), button_(0), discL_(0), discH_(0), disc_(0), newSerial_(0), encrypted_(0), pack_(0),
-      pbWrite_(0), frameReady_(false), rxSerial_(0), rxHopCode_(0), rxFunction_(0), rxDiscH_(0), initOK_(false), steadyCount_(0), rxDataReady_(false), txSymbolCount_(0), txHalfUsed_(false), rmtOK_(false), txStartMs_(0) {
+      pbWrite_(0), frameReady_(false), rxSerial_(0), rxHopCode_(0), rxFunction_(0), rxDiscH_(0), initOK_(false), rxDataReady_(false), txSymbolCount_(0), txHalfUsed_(false), rmtOK_(false), txStartMs_(0) {
 
   memset((void *)lowBuf_, 0, sizeof(lowBuf_));
   memset((void *)hiBuf_, 0, sizeof(hiBuf_));
@@ -1089,15 +1089,6 @@ void JaroliftController::processRxData() {
       return;
     }
 
-    if (rxFunction_ == 0x4)
-      steadyCount_++;
-    else
-      steadyCount_--;
-    if (steadyCount_ > 10 && steadyCount_ <= 40) {
-      rxFunction_ = 0x3;
-      steadyCount_ = 0;
-    }
-
     rxOkCount_++;
 
     // build channel information
@@ -1105,8 +1096,36 @@ void JaroliftController::processRxData() {
     uint8_t ch_high = rxDiscH_ & 0xFF;
     uint16_t channel = (ch_high << 8) | ch_low;
 
+    // One key press arrives as several frames (repetitions, new counter while
+    // held). Report only the first frame of such a sequence. A STOP that is held
+    // (many frames or long sequence) is the SHADE command: report it once,
+    // the following STOP frames must not stop the shade move again.
+    const uint32_t now = millis();
+    const bool sameSeq = seqActive_ && rxSerial_ == seqSerial_ && rxFunction_ == seqFunction_ &&
+                         channel == seqChannel_ && (now - seqLastMs_) <= kSeqGapMs;
+    uint8_t report = 0;
+    if (!sameSeq) {
+      seqActive_ = true;
+      seqSerial_ = rxSerial_;
+      seqFunction_ = rxFunction_;
+      seqChannel_ = channel;
+      seqStartMs_ = now;
+      seqFrames_ = 1;
+      seqShadeSent_ = false;
+      report = rxFunction_;
+    } else {
+      seqFrames_++;
+      if (seqFunction_ == 0x4 && !seqShadeSent_ &&
+          (seqFrames_ >= kShadeFrames || now - seqStartMs_ >= kShadeMs)) {
+        seqShadeSent_ = true;
+        report = 0x3;
+      }
+    }
+    seqLastMs_ = now;
+
     // callback function to receive information outside this library
-    remoteCallback(rxSerial_, rxFunction_, channel);
+    if (report != 0)
+      remoteCallback(rxSerial_, report, channel);
 
     // reset variables
     rxDiscH_ = 0;
