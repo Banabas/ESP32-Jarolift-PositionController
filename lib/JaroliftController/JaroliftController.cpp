@@ -1096,32 +1096,49 @@ void JaroliftController::processRxData() {
     uint8_t ch_high = rxDiscH_ & 0xFF;
     uint16_t channel = (ch_high << 8) | ch_low;
 
-    // One key press arrives as several frames (repetitions, new counter while
-    // held). Report only the first frame of such a sequence. A STOP that is held
-    // (many frames or long sequence) is the SHADE command: report it once,
-    // the following STOP frames must not stop the shade move again.
+    // One key press arrives as several frames with the same counter (hopcode):
+    // measured with the SDR, the TDRC16 repeats the code every ~117 ms as long as
+    // the key is held (short press: 2-4 frames), every new press uses the next
+    // counter. Our controllers send a command 2x (STOP) or 5x (UP/DOWN) and
+    // SHADE as 20x the same code. Report only the first frame of a press.
+    // A held STOP is SHADE: kShadeFrames frames with the same counter, or the same
+    // counter still arriving kShadeMs after the first frame (frames may be lost at
+    // weak reception; a short press lasts only ~0.35 s). Report SHADE once, the
+    // following STOP frames must not stop the shade move again.
     const uint32_t now = millis();
-    const bool sameSeq = seqActive_ && rxSerial_ == seqSerial_ && rxFunction_ == seqFunction_ &&
-                         channel == seqChannel_ && (now - seqLastMs_) <= kSeqGapMs;
+    // Function code and group high byte are not protected by the KeeLoq check, a
+    // bit error there must not split a press: serial and counter identify it.
+    const bool samePress = seqActive_ && rxSerial_ == seqSerial_ && rxHopCode_ == seqHopCode_ &&
+                           (now - seqLastMs_) <= kSeqGapMs;
+    // A counter that was already received must never count as a new press
+    // (rolling code): a late or repeated frame of an old press is dropped.
+    const bool stale = seqActive_ && rxSerial_ == seqSerial_ && rxHopCode_ == seqHopCode_ && !samePress;
     uint8_t report = 0;
-    if (!sameSeq) {
+    if (stale) {
+      ESP_LOGD(TAG, "RX frame of an old press (counter already received) ignored: serial 0x%08lX", (unsigned long)rxSerial_);
+    } else if (!samePress) {
       seqActive_ = true;
       seqSerial_ = rxSerial_;
       seqFunction_ = rxFunction_;
       seqChannel_ = channel;
-      seqStartMs_ = now;
+      seqHopCode_ = rxHopCode_;
       seqFrames_ = 1;
+      seqStartMs_ = now;
       seqShadeSent_ = false;
       report = rxFunction_;
     } else {
-      seqFrames_++;
+      if (seqFrames_ < 255) seqFrames_++;
+      if (rxFunction_ != seqFunction_ || channel != seqChannel_) {
+        ESP_LOGD(TAG, "RX repeat differs (fct 0x%x ch 0x%04x), bit error ignored", rxFunction_, channel);
+      }
       if (seqFunction_ == 0x4 && !seqShadeSent_ &&
           (seqFrames_ >= kShadeFrames || now - seqStartMs_ >= kShadeMs)) {
         seqShadeSent_ = true;
         report = 0x3;
       }
     }
-    seqLastMs_ = now;
+    if (!stale)
+      seqLastMs_ = now;
 
     // callback function to receive information outside this library
     if (report != 0)
