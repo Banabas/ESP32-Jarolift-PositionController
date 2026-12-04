@@ -116,7 +116,19 @@ private:
 
   // Laufzeitzustand
   bool initOK_;
-  unsigned int steadyCount_;
+  // repeated frames of one key press (see processRxData)
+  static constexpr uint32_t kSeqGapMs = 1000;  ///< max. gap between frames of one press (lost frames tolerated)
+  static constexpr uint8_t  kShadeFrames = 8;   ///< STOP frames with the same counter -> SHADE (held ~1 s)
+  static constexpr uint32_t kShadeMs = 1200;    ///< or same counter still arriving after this time -> SHADE
+  bool     seqActive_ = false;
+  bool     seqShadeSent_ = false;
+  uint32_t seqSerial_ = 0;
+  uint8_t  seqFunction_ = 0;
+  uint16_t seqChannel_ = 0;
+  uint32_t seqHopCode_ = 0;
+  uint32_t seqStartMs_ = 0;
+  uint32_t seqLastMs_ = 0;
+  uint8_t  seqFrames_ = 0;
   bool rxDataReady_;
 
   // Hardware-Modul
