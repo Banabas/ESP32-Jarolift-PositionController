@@ -176,10 +176,19 @@ bool shutterPosSetTarget(uint8_t ch, int8_t targetPct,
     targetPct = static_cast<int8_t>(clamp32(targetPct, 0, 100));
 
     if (s[ch].moving) s[ch].pos = calcPos(ch);
-    if (s[ch].pos == targetPct && !s[ch].moving) return true;
+    const bool endPos = (targetPct == 0 || targetPct == 100);
+    if (s[ch].pos == targetPct && !s[ch].moving) {
+        // Intermediate position already reached: nothing to do.
+        // End positions are sent anyway: the motor stops at its end-stop, and a tracked
+        // position that is wrong (e.g. after a lost telegram or an interrupted move) is corrected.
+        if (!endPos) return true;
+        ESP_LOGI(TAG, "%s: already at %d%%, sending %s anyway (end position)", chName(ch), targetPct,
+                 targetPct == 0 ? "DOWN" : "UP");
+    }
 
     // Lower target % = more closed → must go DOWN. Higher target % = more open → go UP.
-    const bool needsDown = (targetPct < s[ch].pos);
+    // 0 % is always DOWN and 100 % always UP, also if the tracked position is already there.
+    const bool needsDown = (targetPct == 0) || (targetPct != 100 && targetPct < s[ch].pos);
 
     // Same direction: recalculate stop time immediately from current estimated position
     if (s[ch].moving && s[ch].goingDown == needsDown) {
@@ -362,6 +371,7 @@ void   shutterPosForce(uint8_t ch, int8_t pos) {
 }
 int8_t shutterPosGet(uint8_t ch)        { return ch < CH_COUNT ? calcPos(ch) : -1; }
 bool   shutterIsMoving(uint8_t ch)      { return ch < CH_COUNT && s[ch].moving; }
+bool   shutterIsShading(uint8_t ch)     { return ch < CH_COUNT && s[ch].moving && s[ch].selfStop; }
 
 // ─── Calibration ──────────────────────────────────────────────────────────────
 

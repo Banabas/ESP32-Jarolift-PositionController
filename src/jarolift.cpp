@@ -397,6 +397,12 @@ void processJaroCommands() {
                  config.jaro.ch_shade_pos[cmd.single.channel]);
         break;
       case CMD_SHADE:
+        // A second SHADE would hit the running motor and act as STOP first
+        // (e.g. window contact reports open and tilted one after the other).
+        if (shutterIsShading(cmd.single.channel)) {
+          ESP_LOGI(TAG, "SHADE ignored - channel: %s is already moving to shade position", chName(cmd.single.channel));
+          break;
+        }
         shadeStateUpdate(cmd.single.channel);
         jarolift.cmdChannel(JaroliftController::CMD_SHADE, cmd.single.channel);
         shadePosUpdate(cmd.single.channel);
@@ -420,7 +426,18 @@ void processJaroCommands() {
         ESP_LOGI(TAG, "execute group cmd: STOP - mask: %04X", cmd.group.group_mask);
         forEachChannel(cmd.group.group_mask, shutterMoveStop);
         break;
-      case CMD_GRP_SHADE:
+      case CMD_GRP_SHADE: {
+        // skip only if every channel of the group is already moving to its shade position
+        bool allShading = cmd.group.group_mask != 0;
+        for (uint8_t c = 0; c < 16; c++) {
+          if ((cmd.group.group_mask & (1 << c)) && !shutterIsShading(c))
+            allShading = false;
+        }
+        if (allShading) {
+          ESP_LOGI(TAG, "group SHADE ignored - mask: %04X is already moving to shade position", cmd.group.group_mask);
+          break;
+        }
+      }
         forEachChannel(cmd.group.group_mask, shadeStateUpdate);
         jarolift.cmdGroup(JaroliftController::CMD_SHADE, cmd.group.group_mask);
         forEachChannel(cmd.group.group_mask, shadePosUpdate);

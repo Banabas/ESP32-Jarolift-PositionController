@@ -51,6 +51,7 @@ bool     shutterPosShade(uint8_t ch, int8_t shadePct);  ///< SHADE sent: track m
 void     shutterPosForce(uint8_t ch, int8_t pos);
 int8_t   shutterPosGet(uint8_t ch);
 bool     shutterIsMoving(uint8_t ch);   ///< true if motor is currently running
+bool     shutterIsShading(uint8_t ch);  ///< true while a SHADE move is running
 
 // Calibration – two phase
 void     shutterCalibDownStart(uint8_t ch);
